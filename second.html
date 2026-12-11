@@ -746,9 +746,21 @@
             return t;
         }
 
+        // "2026-12-11T20:15" -> "2026-12-11T20" (the hour it falls in)
+        function hourKey(iso) {
+            return iso.slice(0, 13);
+        }
+
+        // Parse a "YYYY-MM-DD" date as local midnight, not UTC midnight,
+        // so the weekday is right in every timezone.
+        function parseDay(iso) {
+            return new Date(iso.slice(0, 10) + 'T00:00');
+        }
+
         function renderMetrics(data) {
             const cw = data.current_weather;
-            const idx = data.hourly.time.indexOf(cw.time);
+            // Current weather comes in 15-minute steps; match it to its hour.
+            const idx = data.hourly.time.findIndex(t => hourKey(t) === hourKey(cw.time));
             const humidity = idx >= 0 ? data.hourly.relativehumidity_2m[idx] : null;
             const precip = idx >= 0 ? data.hourly.precipitation[idx] : null;
             const wind = cw.windspeed;
@@ -768,7 +780,7 @@
             const wcodes = data.daily.weathercode;
             
             days.forEach((d, i) => {
-                const dayName = new Date(d).toLocaleDateString(undefined, {weekday: 'short'});
+                const dayName = parseDay(d).toLocaleDateString(undefined, {weekday: 'short'});
                 const el = document.createElement('div');
                 el.className = 'day' + (i === appState.selectedDayIndex ? ' active' : '');
                 el.tabIndex = 0;
@@ -788,22 +800,21 @@
             appState.selectedDayIndex = index;
             Array.from(dailyEl.children).forEach((c, idx) => c.classList.toggle('active', idx === index));
             const dayIso = appState.forecast.daily.time[index];
-            selectedDayLabel.textContent = new Date(dayIso).toLocaleDateString(undefined, {weekday: 'long'});
+            selectedDayLabel.textContent = parseDay(dayIso).toLocaleDateString(undefined, {weekday: 'long'});
             renderHourlyForDay(index);
         }
 
         function renderHourlyForDay(dayIndex) {
             hourlyListEl.innerHTML = '';
             const hourly = appState.forecast.hourly;
-            const dayStart = new Date(appState.forecast.daily.time[dayIndex]);
-            dayStart.setHours(0, 0, 0, 0);
-            const dayEnd = new Date(dayStart);
-            dayEnd.setDate(dayEnd.getDate() + 1);
+            const dayIso = appState.forecast.daily.time[dayIndex].slice(0, 10);
+            // Hours before the current one are skipped, so today starts at "now".
+            const nowHour = hourKey(appState.forecast.current_weather.time);
             const times = hourly.time;
-            
+
             for (let i = 0; i < times.length; i++) {
                 const t = new Date(times[i]);
-                if (t >= dayStart && t < dayEnd) {
+                if (times[i].startsWith(dayIso) && hourKey(times[i]) >= nowHour) {
                     const tempC = hourly.temperature_2m[i];
                     const wcode = hourly.weathercode[i];
                     const precip = hourly.precipitation[i];
@@ -841,17 +852,8 @@
                 renderDaily(data);
 
                 // Choose selected day to match current time
-                let dayIndex = 0;
-                const curTime = data.current_weather.time;
-                for (let i = 0; i < data.daily.time.length; i++) {
-                    const d = new Date(data.daily.time[i]);
-                    const next = new Date(d);
-                    next.setDate(next.getDate() + 1);
-                    if (new Date(curTime) >= d && new Date(curTime) < next) {
-                        dayIndex = i;
-                        break;
-                    }
-                }
+                const curDay = data.current_weather.time.slice(0, 10);
+                const dayIndex = Math.max(0, data.daily.time.indexOf(curDay));
                 appState.selectedDayIndex = dayIndex;
                 selectDay(dayIndex);
             } catch (err) {
